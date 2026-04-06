@@ -85,16 +85,19 @@ local LURE_DATA = {
 -- ----------------------------------------------------------------------------
 -- Checks if the current character has the Skinning profession
 local function HasSkinningProfession()
-    local prof1, prof2 = GetProfessions()
-    for _, prof in pairs({prof1, prof2}) do
-        if prof then
-            local _, _, _, _, _, _, skillLine = GetProfessionInfo(prof)
-            if skillLine == SKINNING_ID then
-                return true
+    local success, hasSkinning = pcall(function()
+        local prof1, prof2 = GetProfessions()
+        for _, prof in pairs({prof1, prof2}) do
+            if prof then
+                local _, _, _, _, _, _, skillLine = GetProfessionInfo(prof)
+                if skillLine == SKINNING_ID then
+                    return true
+                end
             end
         end
-    end
-    return false
+        return false
+    end)
+    return success and hasSkinning
 end
 
 -- UNIVERSAL AURA SCANNER
@@ -176,15 +179,15 @@ end
 
 -- cooldown on spells
 local function GetSpellCooldownLeft(spellID)
-    -- cannot access this while infight
-    if not UnitAffectingCombat("player") then
-        local cd = C_Spell.GetSpellCooldown(spellID)
-        if not cd or not cd.startTime or not cd.duration then
-            lastCDOnTaxing = 0
-        else
+    local success, cd = pcall(C_Spell.GetSpellCooldown, spellID)
+    if success then
+        if cd and cd.startTime and cd.duration and cd.duration > 0 then
             lastCDOnTaxing = math.max(0, (cd.startTime + cd.duration) - GetTime())
+        else
+            lastCDOnTaxing = 0
         end
     end
+    -- If pcall fails (e.g. in instance/combat), return the last known value.
     return lastCDOnTaxing
     
 end
@@ -259,8 +262,8 @@ function MLT:ToggleVisibility()
         else
             -- Ensure it has a position
             self:ClearAllPoints()
-            if MLT_CharData.detached and MLT_CharData.point then
-                self:SetPoint(MLT_CharData.point, UIParent, MLT_CharData.relativePoint, MLT_CharData.x, MLT_CharData.y)
+            if MLT_Data.detached and MLT_Data.point then
+                self:SetPoint(MLT_Data.point, UIParent, MLT_Data.relativePoint, MLT_Data.x, MLT_Data.y)
             elseif ProfessionsFrame and ProfessionsFrame:IsShown() then
                 self:SetPoint("BOTTOMLEFT", ProfessionsFrame, "BOTTOMRIGHT", 5, 0)
             else
@@ -282,10 +285,10 @@ function MLT:SetupUI()
 
     local defaultWidth = 460
     local defaultHeight = (#LURE_DATA * ROW_HEIGHT) + 120
-    self:SetSize(MLT_CharData.width or defaultWidth, MLT_CharData.height or defaultHeight)
+    self:SetSize(MLT_Data.width or defaultWidth, MLT_Data.height or defaultHeight)
     
-    if MLT_CharData.scale then
-        self:SetScale(MLT_CharData.scale)
+    if MLT_Data.scale then
+        self:SetScale(MLT_Data.scale)
     end
 
     self:SetFrameStrata("HIGH")
@@ -313,7 +316,7 @@ function MLT:SetupUI()
     scaleUpBtn:SetScript("OnClick", function()
         local newScale = math.min(2.0, self:GetScale() + 0.1)
         self:SetScale(newScale)
-        MLT_CharData.scale = newScale
+        MLT_Data.scale = newScale
     end)
 
     local scaleDownBtn = CreateFrame("Button", nil, self, "UIPanelButtonTemplate")
@@ -323,7 +326,7 @@ function MLT:SetupUI()
     scaleDownBtn:SetScript("OnClick", function()
         local newScale = math.max(0.5, self:GetScale() - 0.1)
         self:SetScale(newScale)
-        MLT_CharData.scale = newScale
+        MLT_Data.scale = newScale
     end)
 
     -- RESIZE GRIP
@@ -338,8 +341,8 @@ function MLT:SetupUI()
     end)
     resizeGrip:SetScript("OnMouseUp", function()
         self:StopMovingOrSizing()
-        MLT_CharData.width = self:GetWidth()
-        MLT_CharData.height = self:GetHeight()
+        MLT_Data.width = self:GetWidth()
+        MLT_Data.height = self:GetHeight()
     end)
 
     -- COLUMN HEADERS
@@ -625,8 +628,8 @@ function MLT:SetupUI()
     self:SetScript("OnDragStop", function(s)
         s:StopMovingOrSizing()
         local p, _, rp, x, y = s:GetPoint()
-        MLT_CharData.detached = true
-        MLT_CharData.point, MLT_CharData.relativePoint, MLT_CharData.x, MLT_CharData.y = p, rp, x, y
+        MLT_Data.detached = true
+        MLT_Data.point, MLT_Data.relativePoint, MLT_Data.x, MLT_Data.y = p, rp, x, y
     end)
 end
 
@@ -743,8 +746,8 @@ end
 function MLT:UpdateVisibility(doShow)
     -- Ensure it has a position
     self:ClearAllPoints()
-    if MLT_CharData.detached and MLT_CharData.point then
-        self:SetPoint(MLT_CharData.point, UIParent, MLT_CharData.relativePoint, MLT_CharData.x, MLT_CharData.y)
+    if MLT_Data.detached and MLT_Data.point then
+        self:SetPoint(MLT_Data.point, UIParent, MLT_Data.relativePoint, MLT_Data.x, MLT_Data.y)
     elseif ProfessionsFrame and ProfessionsFrame:IsShown() then
         self:SetPoint("BOTTOMLEFT", ProfessionsFrame, "BOTTOMRIGHT", 5, 0)
     else
@@ -794,7 +797,8 @@ MLT:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == addonName then
         if type(MLT_Data) ~= "table" then MLT_Data = {} end
         if type(MLT_Data.alts) ~= "table" then MLT_Data.alts = {} end
-        if type(MLT_CharData) ~= "table" then MLT_CharData = { detached = false } end
+        if type(MLT_CharData) ~= "table" then MLT_CharData = {} end
+        if MLT_Data.detached == nil then MLT_Data.detached = false end
         self:UnregisterEvent("ADDON_LOADED")
 
     elseif event == "PLAYER_LOGIN" then
@@ -821,9 +825,9 @@ SlashCmdList["MLT"] = function(msg)
     local cmd = msg:lower()
     
     if cmd == "reset" then
-        MLT_CharData.detached = false
-        MLT_CharData.point, MLT_CharData.relativePoint, MLT_CharData.x, MLT_CharData.y = nil, nil, nil, nil
-        MLT_CharData.scale, MLT_CharData.width, MLT_CharData.height = nil, nil, nil
+        MLT_Data.detached = false
+        MLT_Data.point, MLT_Data.relativePoint, MLT_Data.x, MLT_Data.y = nil, nil, nil, nil
+        MLT_Data.scale, MLT_Data.width, MLT_Data.height = nil, nil, nil
         MLT.forceShow = false
         if MLT.isSetup then
             MLT:SetScale(1)
